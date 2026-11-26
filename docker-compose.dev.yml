@@ -1,0 +1,15 @@
+# Local development overrides: live reload and source mounted from your machine.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+services:
+  api:
+    build:
+      context: .
+      target: deps
+    command: ["node", "--watch", "src/server.js"]
+    read_only: false
+    environment:
+      NODE_ENV: development
+    volumes:
+      - ./src:/app/src
+      - ./package.json:/app/package.json:ro
+    working_dir: /app

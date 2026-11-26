@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  integration:
+    # Start the real stack (API + Postgres) and test it end to end
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          ignore: DL3018 # allow unpinned apk packages (tini)
+
+      - name: Start the stack
+        run: docker compose up --build -d
+
+      - name: Run integration tests
+        run: ./scripts/integration-test.sh
+
+      - name: Check graceful shutdown
+        run: |
+          start=$(date +%s)
+          docker compose stop api
+          took=$(( $(date +%s) - start ))
+          echo "api stopped in ${took}s"
+          # If SIGTERM were ignored, Docker would wait the full 10s and kill it
+          [ "$took" -lt 9 ]
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Image size
+        run: docker image ls notes-api:local --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+
+      - name: Scan image for vulnerabilities
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: notes-api:local
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  publish:
+    # Push the image to GitHub Container Registry on every merge to main
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: integration
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/notes-api
+          tags: |
+            type=sha,format=short
+            type=raw,value=latest
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
