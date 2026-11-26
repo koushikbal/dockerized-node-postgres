@@ -12,8 +12,15 @@ ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
 
-# tini forwards signals properly so SIGTERM reaches node
-RUN apk add --no-cache tini
+# tini forwards signals properly so SIGTERM reaches node.
+# npm, npx and corepack aren't needed at runtime, so remove them
+# along with their bundled dependencies (smaller image, fewer CVEs).
+# hadolint ignore=DL3017
+RUN apk upgrade --no-cache \
+    && apk add --no-cache tini \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+              /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json ./

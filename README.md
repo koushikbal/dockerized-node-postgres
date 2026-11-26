@@ -31,6 +31,7 @@ make dev
 - `node:22-alpine` base for a small image
 - Runs as the built-in `node` user, not root
 - `tini` as PID 1 so `docker stop` sends SIGTERM to Node properly
+- npm, npx and corepack removed from the final image. They aren't needed to run the app and they carry their own dependencies.
 - `HEALTHCHECK` written in Node, so the image doesn't need curl
 - `.dockerignore` keeps tests, docs, git history and `.env` files out of the image
 
